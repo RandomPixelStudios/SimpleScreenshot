@@ -1,0 +1,35 @@
+# Builds the surrounding source tree: cd packaging/arch && makepkg -si
+pkgname=simplescreenshot
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Screenshot, annotation and screen recording tool"
+arch=('x86_64' 'aarch64')
+url="https://github.com/RandomPixelStudios/SimpleScreenshot"
+license=('MIT')
+options=('!debug')
+depends=('qt6-base>=6.10' 'qt6-svg' 'libxcb' 'ffmpeg' 'xdg-desktop-portal' 'hicolor-icon-theme')
+makedepends=('cmake' 'ninja')
+optdepends=('qt6-translations: translated standard dialogs'
+            'wl-clipboard: reliable clipboard on Wayland'
+            'gstreamer: recording on Wayland'
+            'gst-plugin-pipewire: recording on Wayland'
+            'gst-plugins-good: recording on Wayland'
+            'gst-plugins-ugly: H.264 recording on Wayland'
+            'grim: fallback for wlroots compositors'
+            'tesseract: text recognition'
+            'tesseract-data-deu: German text recognition'
+            'tesseract-data-eng: English text recognition')
+
+build() {
+  cmake -S "$startdir/../.." -B "$srcdir/build" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_TESTING=ON
+  cmake --build "$srcdir/build"
+}
+
+check() {
+  ctest --test-dir "$srcdir/build" --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install "$srcdir/build"
+}

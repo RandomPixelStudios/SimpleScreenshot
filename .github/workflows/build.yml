@@ -1,0 +1,87 @@
+# Builds and tests the .deb and the Arch package on every push. A tag v* also publishes them as a release.
+# The release is created only after both packages exist, because the package repositories
+# (RandomPixelStudios/repositoryservices) pick up every new release once.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y g++ cmake ninja-build dpkg-dev file qt6-base-dev libqt6svg6-dev libxcb1-dev libxcb-xtest0-dev
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+      - name: Package
+        run: cd build && cpack && dpkg-deb --info ./*.deb
+      - name: Install and start the package
+        run: |
+          apt-get install -y --no-install-recommends ./build/*.deb
+          QT_QPA_PLATFORM=offscreen simplescreenshot --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: build/*.deb
+          if-no-files-found: error
+
+  arch:
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build, test and package
+        run: |
+          pacman -Syu --noconfirm --needed cmake ninja qt6-base qt6-svg libxcb ffmpeg xdg-desktop-portal
+          useradd -m builder
+          chown -R builder .
+          cd packaging/arch && runuser -u builder -- makepkg -f
+      - name: Install and start the package
+        run: |
+          pacman -U --noconfirm packaging/arch/*.pkg.tar.zst
+          QT_QPA_PLATFORM=offscreen simplescreenshot --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch
+          path: packaging/arch/*.pkg.tar.zst
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [deb, arch]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag and versions must match
+        run: |
+          v="${TAG#v}"
+          grep -q "^project(simplescreenshot VERSION $v " CMakeLists.txt
+          grep -qx "pkgver=$v" packaging/arch/PKGBUILD
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish release
+        run: gh release create "$TAG" packages/* --verify-tag --title "SimpleScreenshot $TAG" --notes-file docs/release-notes.md

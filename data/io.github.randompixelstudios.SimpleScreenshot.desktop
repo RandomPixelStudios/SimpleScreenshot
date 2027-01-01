@@ -1,0 +1,28 @@
+[Desktop Entry]
+Type=Application
+Name=SimpleScreenshot
+GenericName=Screenshot Tool
+GenericName[de]=Bildschirmfoto-Werkzeug
+Comment=Capture, annotate and record your screen
+Comment[de]=Bildschirm aufnehmen, kommentieren und filmen
+Exec=simplescreenshot
+Icon=io.github.randompixelstudios.SimpleScreenshot
+Categories=Utility;Graphics;
+Keywords=screenshot;capture;record;annotate;
+StartupNotify=false
+Actions=region;full;record;
+
+[Desktop Action region]
+Name=Capture region
+Name[de]=Bereich aufnehmen
+Exec=simplescreenshot region
+
+[Desktop Action full]
+Name=Capture full screen
+Name[de]=Vollbild aufnehmen
+Exec=simplescreenshot full
+
+[Desktop Action record]
+Name=Start/stop recording
+Name[de]=Aufnahme starten/stoppen
+Exec=simplescreenshot record
