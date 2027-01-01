@@ -3,16 +3,21 @@
 Screenshots, annotations and screen recording for Arch Linux and Ubuntu. Written in C++20 with Qt 6.
 The interface is available in English and German.
 
+![Workspace](docs/workspace.png)
 ![Editor](docs/editor.png)
 
 ## Features
 
-- **Capture:** region with magnifier, window, full screen, last region, delay, scrolling content (X11)
-- **Edit:** arrow, line, rectangle, ellipse, pen, highlighter, text, numbered steps, blur, pixelate, spotlight,
-  crop, resize, frame with shadow, undo. Annotations stay editable after saving.
-- **Video:** MP4 with system or microphone sound, conversion to GIF
-- **History:** thumbnails, drag and drop into other programs, rename, join images, trash
-- **Extras:** text recognition, colour picker, tray icon, global hotkeys, export as PNG, JPG, WebP and PDF
+- **Capture:** region with magnifier, window, full screen, last region, delay, scrolling content (X11), text, colours
+- **Edit:** arrow, line, rectangle, ellipse, pen, highlighter, text, speech bubble, numbered steps, magnifier, blur, pixelate,
+  spotlight, inserted images, crop, rotate, flip, resize. Annotations stay editable after saving.
+- **Effects:** gradient background, shadow, thin line or torn paper as a frame, watermark
+- **Video:** MP4 with system or microphone sound; trim, mute, change speed, convert to GIF
+- **Workspace:** folders, search, drag and drop into other programs, join images, pin images to the screen
+- **Documents:** turn captures into a step-by-step guide as PDF, web page or ODT (LibreOffice, Word)
+- **Share:** clipboard, email, print, export as PNG, JPG, WebP and PDF
+- **Shortcuts:** every shortcut can be changed in the settings, with search and conflict check
+- Dark and light appearance, tray icon
 
 ## Install
 
@@ -40,6 +45,8 @@ Then only the last line is needed.
 
 ## Usage
 
+Default keys, all of them can be changed under Settings → Shortcuts:
+
 | Key | Action |
 |---|---|
 | Print | Region (click selects the window, Enter the whole monitor, Esc cancels) |
@@ -49,18 +56,22 @@ Then only the last line is needed.
 | Super+Print | Start/stop recording |
 
 Every command also works in the terminal and for custom desktop shortcuts:
-`simplescreenshot region | window | full | repeat | scroll | record | color | show | settings | edit FILE | quit`
+`simplescreenshot region | window | full | repeat | scroll | record | ocr | color | clipboard | pin | show | settings | edit FILE | quit`
 
 ## X11 and Wayland
 
-| | X11 | Wayland (not yet tested on real desktops) |
-|---|---|---|
-| Window | click in the selection | dialog of the desktop |
-| Video | region, window or monitor | monitor or window through the dialog of the desktop |
-| Scrolling capture | yes | no, Wayland does not allow controlling other windows |
-| Hotkeys | direct | through the portal, otherwise set them in the system settings |
+| | X11 | Sway | Other Wayland desktops (not yet tested) |
+|---|---|---|---|
+| Window | click in the selection | click in the selection | dialog of the desktop |
+| Video | region, window or monitor | region, window or monitor | monitor or window through the dialog of the desktop |
+| Scrolling capture | yes | no | no, Wayland does not allow controlling other windows |
+| Shortcuts | direct | direct | through the portal, otherwise set them in the system settings |
 
-Wayland needs the portal for your desktop: `xdg-desktop-portal-gnome`, `-kde`, `-hyprland` or `-wlr`.
+**Sway** needs `grim`, for videos also `wf-recorder`. While SimpleScreenshot runs, its global shortcuts replace bindings
+for the same keys in your Sway config (for example `bindsym Print exec grim`). To start it with Sway, add
+`exec simplescreenshot --background` to the config.
+
+**Other desktops** need their portal: `xdg-desktop-portal-gnome`, `-kde`, `-hyprland` or `-wlr`.
 
 ## Privacy
 

@@ -6,9 +6,17 @@
 struct Selection {
     QPointer<QScreen> screen;
     QRect pixels;  // within the monitor, in device pixels
+    QSize monitor; // size of the whole monitor in device pixels
     QImage image;
     QColor color;  // colour picker only
     /// Position in X11 root coordinates.
+    /// Position in Wayland's scaled desktop coordinates.
+    QRect logical() const {
+        if (!screen || monitor.isEmpty()) return {};
+        const QRect g = screen->geometry();
+        const double f = double(g.width()) / monitor.width();
+        return QRectF(g.x() + pixels.x() * f, g.y() + pixels.y() * f, pixels.width() * f, pixels.height() * f).toRect();
+    }
     QRect native() const { return pixels.translated(screen ? screen->geometry().topLeft() : QPoint()); }
 };
 
@@ -51,6 +59,7 @@ private:
     QPoint toPixel(const QPointF &p) const;
     QRect current() const;
     void choose(const QRect &r);
+    void paintHint(QPainter &p) const;
     void paintMagnifier(QPainter &p) const;
 
     Shot::Piece piece_;

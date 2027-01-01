@@ -13,6 +13,7 @@ class PortalHotkeys;
 class QLabel;
 class QMenu;
 class SettingsDialog;
+class Sway;
 class Workspace;
 class X11;
 
@@ -27,6 +28,8 @@ public:
 private:
     void buildTray();
     void bindHotkeys();
+    /// Hands the keys to X11 or Sway. Returns the ids that are not available.
+    QStringList setHotkeys(const QMap<QString, QKeySequence> &keys);
     void showWorkspace();
     void capture(const QString &id);
     void grab(const QString &id);
@@ -44,6 +47,7 @@ private:
     Settings settings_;
     Recorder recorder_;
     X11 *x11_ = nullptr;
+    Sway *sway_ = nullptr;
     PortalHotkeys *portalKeys_ = nullptr;
     Workspace *workspace_;
     QMenu *menu_ = nullptr;

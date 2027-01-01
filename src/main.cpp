@@ -1,4 +1,5 @@
 #include "app.h"
+#include "settings.h"
 #include "util.h"
 #include <QApplication>
 #include <QCommandLineParser>
@@ -58,7 +59,7 @@ int main(int argc, char **argv) {
     server.setSocketOptions(QLocalServer::UserAccessOption);
     if (!server.listen(name)) qWarning("IPC: %s", qPrintable(server.errorString()));
 
-    applyTheme();
+    applyTheme(Settings::load().theme);
     QApplication::setWindowIcon(appIcon());
     App app;
     QObject::connect(&server, &QLocalServer::newConnection, &app, [&] {

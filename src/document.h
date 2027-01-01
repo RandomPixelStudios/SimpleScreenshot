@@ -1,17 +1,21 @@
 #pragma once
 #include "annotation.h"
 
+enum class Frame { None, Gradient, Shadow, Border, Torn };
+
 /// Screenshot plus annotations. Copies are cheap (implicit sharing), which makes undo trivial.
 struct Document {
     QImage base;
     QList<Annotation> items;
-    bool frame = false;
+    Frame frame = Frame::None;
+    QString watermark;
 
     void paint(QPainter &p) const;
-    /// Flattened result, including the optional decorative frame.
+    /// Flattened result, including the watermark and frame.
     QImage render() const;
     void crop(const QRect &r);
     void resize(int width);
+    void transform(const QTransform &t);
     int nextNumber() const;
 
     /// Writes the flattened image. Annotations stay editable through a private side file.

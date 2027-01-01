@@ -1,4 +1,5 @@
 #include "picker.h"
+#include "settings.h"
 #include "util.h"
 #include <QMouseEvent>
 #include <QPainter>
@@ -34,7 +35,12 @@ void Picker::finish(const Selection *s) {
 PickerWindow::PickerWindow(const Shot::Piece &piece, const QList<QRect> &windows, PickMode mode)
     : QWidget(nullptr, Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint), piece_(piece), mode_(mode) {
     for (const auto &w : windows) {
-        const QRect r = w.translated(-piece.screen->geometry().topLeft()) & piece.image.rect();
+        QRect r = w.translated(-piece.screen->geometry().topLeft());
+        if (isWayland()) { // logical coordinates there
+            const double f = double(piece.image.width()) / piece.screen->geometry().width();
+            r = QRectF(r.x() * f, r.y() * f, r.width() * f, r.height() * f).toRect();
+        }
+        r &= piece.image.rect();
         if (!r.isEmpty()) windows_ << r;
     }
     setGeometry(piece.screen->geometry());
@@ -63,6 +69,7 @@ QRect PickerWindow::current() const {
 void PickerWindow::choose(const QRect &r) {
     Selection s;
     s.screen = piece_.screen;
+    s.monitor = piece_.image.size();
     s.pixels = r & piece_.image.rect();
     if (s.pixels.isEmpty()) return;
     s.image = piece_.image.copy(s.pixels);
@@ -92,7 +99,31 @@ void PickerWindow::paintEvent(QPaintEvent *) {
             p.drawText(box, Qt::AlignCenter, label);
         }
     }
+    if (!dragging_ && !pressed_) paintHint(p);
     if (cursor_.x() >= 0 && mode_ != PickMode::Window) paintMagnifier(p);
+}
+
+void PickerWindow::paintHint(QPainter &p) const {
+    const auto key = [](const char *id) { return keyText(Settings::shortcut(id)); };
+    QStringList parts;
+    if (mode_ == PickMode::Region) parts << L("Ziehen: Bereich", "Drag: region");
+    if (mode_ == PickMode::Color) parts << L("Klicken: Farbe kopieren", "Click: copy colour");
+    else {
+        if (!windows_.isEmpty()) parts << L("Klicken: Fenster", "Click: window");
+        if (const QString k = key("pick.screen"); !k.isEmpty()) parts << k + L(": ganzer Bildschirm", ": whole screen");
+    }
+    parts << (key("pick.cancel").isEmpty() ? QString("Esc") : key("pick.cancel")) + L(": abbrechen", ": cancel");
+    const QString text = parts.join("     ");
+    QRectF box = QRectF(p.fontMetrics().boundingRect(text)).adjusted(-16, -8, 16, 8);
+    box.moveCenter({width() / 2.0, 20 + box.height() / 2});
+    const double y = (cursor_.y() + 0.5) * height() / piece_.image.height();
+    if (cursor_.y() >= 0 && y < 110) box.moveBottom(height() - 20); // out of the way
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(22, 25, 29, 235));
+    p.drawRoundedRect(box, 9, 9);
+    p.setPen(Qt::white);
+    p.drawText(box, Qt::AlignCenter, text);
 }
 
 void PickerWindow::paintMagnifier(QPainter &p) const {
@@ -147,8 +178,9 @@ void PickerWindow::mouseReleaseEvent(QMouseEvent *e) {
 }
 
 void PickerWindow::keyPressEvent(QKeyEvent *e) {
-    if (e->key() == Qt::Key_Escape) Q_EMIT cancelled();
-    else if (mode_ != PickMode::Color && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter || e->key() == Qt::Key_Space))
+    const QKeySequence key(e->modifiers().setFlag(Qt::KeypadModifier, false) | Qt::Key(e->key() == Qt::Key_Enter ? Qt::Key_Return : e->key()));
+    if (key == Settings::shortcut("pick.cancel") || key == QKeySequence(Qt::Key_Escape)) Q_EMIT cancelled(); // Esc always works
+    else if (mode_ != PickMode::Color && key == Settings::shortcut("pick.screen"))
         choose(piece_.image.rect());
 }
 

@@ -83,9 +83,10 @@ void X11::scrollDown(const QPoint &p, int notches) {
 static quint32 keysym(int key) {
     if (key >= Qt::Key_A && key <= Qt::Key_Z) return quint32(key - Qt::Key_A + 'a');
     if (key >= Qt::Key_F1 && key <= Qt::Key_F35) return quint32(0xffbe + key - Qt::Key_F1);
-    if (key >= 0x20 && key < 0x7f) return quint32(key);
+    if (key >= 0xc0 && key <= 0xde && key != 0xd7) return quint32(key + 0x20); // umlauts and accents
+    if (key >= 0x20 && key <= 0xff) return quint32(key);
     switch (key) {
-    case Qt::Key_Print: return 0xff61;
+    case Qt::Key_Print: case Qt::Key_SysReq: return 0xff61;
     case Qt::Key_Pause: return 0xff13;
     case Qt::Key_ScrollLock: return 0xff14;
     case Qt::Key_Insert: return 0xff63;
@@ -93,6 +94,24 @@ static quint32 keysym(int key) {
     case Qt::Key_End: return 0xff57;
     case Qt::Key_PageUp: return 0xff55;
     case Qt::Key_PageDown: return 0xff56;
+    case Qt::Key_Left: return 0xff51;
+    case Qt::Key_Up: return 0xff52;
+    case Qt::Key_Right: return 0xff53;
+    case Qt::Key_Down: return 0xff54;
+    case Qt::Key_Tab: case Qt::Key_Backtab: return 0xff09;
+    case Qt::Key_Backspace: return 0xff08;
+    case Qt::Key_Return: return 0xff0d;
+    case Qt::Key_Enter: return 0xff8d;
+    case Qt::Key_Escape: return 0xff1b;
+    case Qt::Key_Delete: return 0xffff;
+    case Qt::Key_Menu: return 0xff67;
+    case Qt::Key_VolumeDown: return 0x1008ff11;
+    case Qt::Key_VolumeMute: return 0x1008ff12;
+    case Qt::Key_VolumeUp: return 0x1008ff13;
+    case Qt::Key_MediaPlay: case Qt::Key_MediaTogglePlayPause: return 0x1008ff14;
+    case Qt::Key_MediaStop: return 0x1008ff15;
+    case Qt::Key_MediaPrevious: return 0x1008ff16;
+    case Qt::Key_MediaNext: return 0x1008ff17;
     default: return 0;
     }
 }
@@ -122,8 +141,10 @@ QStringList X11::setHotkeys(const QMap<QString, QKeySequence> &keys) {
         quint8 code = 0;
         if (map && sym) {
             const auto *syms = xcb_get_keyboard_mapping_keysyms(map.get());
-            for (int i = 0; i < count && !code; ++i)
-                if (syms[i * map->keysyms_per_keycode] == sym) code = quint8(first + i);
+            // Column 1 holds the shifted symbols: Shift+1 arrives from Qt as "Shift+!".
+            for (int col = 0; col < qMin(2, int(map->keysyms_per_keycode)) && !code; ++col)
+                for (int i = 0; i < count && !code; ++i)
+                    if (syms[i * map->keysyms_per_keycode + col] == sym) code = quint8(first + i);
         }
         if (!code) {
             failed << it.key();

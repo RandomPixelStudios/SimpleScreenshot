@@ -14,6 +14,8 @@ public:
     bool active() const { return state_ != State::Idle; }
 
     void startX11(const QRect &native, const Settings &settings);
+    /// Region on wlroots compositors, in logical coordinates. Needs wf-recorder.
+    void startWlroots(const QRect &logical, const Settings &settings);
     void startWayland(const Settings &settings);
     void stop();
     static QStringList x11Arguments(const QRect &native, const Settings &settings, const QString &output);

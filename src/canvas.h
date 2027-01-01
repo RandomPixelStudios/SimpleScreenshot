@@ -1,11 +1,12 @@
 #pragma once
 #include "document.h"
+#include <QElapsedTimer>
 #include <QWidget>
 
 class QTextEdit;
 
 /// After Select the order matches enum Kind.
-enum class Tool { Select, Arrow, Line, Rect, Ellipse, Pen, Highlight, Text, Step, Blur, Pixelate, Spotlight, Crop };
+enum class Tool { Select, Arrow, Line, Rect, Ellipse, Pen, Highlight, Text, Step, Blur, Pixelate, Spotlight, Bubble, Magnifier, Crop };
 
 /// Zoomable drawing surface with undo history.
 class Canvas : public QWidget {
@@ -25,13 +26,19 @@ public:
     void setColor(const QColor &c);
     void setStroke(double w);
     void setFilled(bool on);
-    void setFrame(bool on);
+    void setFrame(Frame frame);
+    void setWatermark(const QString &text);
+    void transformImage(const QTransform &t);
+    void insertImage(const QImage &image);
+    void duplicateSelected();
+    void restack(bool front);
     void resizeImage(int width);
     void undo();
     void redo();
     void removeSelected();
     void finishText();
     void fit();
+    void zoomBy(double factor) { setZoom(zoom_ * factor, rect().center()); }
     void setZoom(double z, QPointF anchor);
 
     QPointF toImage(const QPointF &p) const { return (p - offset_) / zoom_; }
@@ -53,14 +60,18 @@ protected:
 private:
     enum class Drag { None, Create, Move, Handle, Pan, Crop };
     void checkpoint(const Document &previous);
+    /// Like checkpoint, but a quick series of the same change becomes one undo step.
+    void checkpointSeries(const QString &what);
     void restore(QList<Document> &from, QList<Document> &to);
     void select(int index);
     void editText(int index);
     void clampOffset();
     void toolCursor();
     int handleAt(const QPointF &view) const;
-    template <class F> void change(F f);
+    template <class F> void change(const QString &what, F f);
 
+    QString series_;
+    QElapsedTimer seriesTime_;
     Document doc_, before_;
     QList<Document> undo_, redo_;
     Tool tool_ = Tool::Arrow;

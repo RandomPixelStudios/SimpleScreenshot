@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPageSize>
@@ -11,54 +12,121 @@
 #include <QPdfWriter>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <algorithm>
 
 void Document::paint(QPainter &p) const {
-    p.drawImage(0, 0, base);
+    // Inserted pictures belong to the background, so that blur covers them as well.
+    QImage below = base;
+    const auto any = [this](Kind k) { return std::any_of(items.begin(), items.end(), [k](const Annotation &i) { return i.kind == k; }); };
+    if (any(Kind::Image)) {
+        QPainter q(&below);
+        for (const auto &i : items)
+            if (i.kind == Kind::Image) i.paint(q, base);
+    }
     QPainterPath lit;
     lit.setFillRule(Qt::WindingFill);
-    // Obscured areas come first so that arrows and labels always stay readable on top.
-    for (const auto &i : items) {
-        if (i.kind == Kind::Spotlight) lit.addRect(i.rect());
-        if (i.kind == Kind::Blur || i.kind == Kind::Pixelate) i.paint(p, base);
+    QImage hidden = below;
+    {
+        QPainter q;
+        for (const auto &i : items) {
+            if (i.kind == Kind::Spotlight) lit.addRect(i.rect());
+            if (i.kind != Kind::Blur && i.kind != Kind::Pixelate) continue;
+            if (!q.isActive()) q.begin(&hidden);
+            i.paint(q, below);
+        }
     }
+    p.drawImage(0, 0, hidden);
     if (!lit.isEmpty()) {
         QPainterPath dark;
         dark.addRect(base.rect());
         p.fillPath(dark.subtracted(lit), QColor(0, 0, 0, 150));
     }
-    for (const auto &i : items)
-        if (i.kind != Kind::Blur && i.kind != Kind::Pixelate) i.paint(p, base);
+    for (const auto &i : items) // magnifiers must never reveal what was blurred, hence `hidden`
+        if (i.kind != Kind::Blur && i.kind != Kind::Pixelate && i.kind != Kind::Image) i.paint(p, hidden);
+    if (!watermark.isEmpty()) {
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing);
+        QFont f = QGuiApplication::font();
+        f.setPixelSize(qBound(11, base.width() / 45, 60));
+        f.setWeight(QFont::DemiBold);
+        const double m = f.pixelSize() * 0.7;
+        const QRectF r = QRectF(base.rect()).adjusted(m, m, -m, -m);
+        p.setFont(f);
+        p.setPen(QColor(0, 0, 0, 130));
+        p.drawText(r.translated(1, 1), Qt::AlignRight | Qt::AlignBottom, watermark);
+        p.setPen(QColor(255, 255, 255, 200));
+        p.drawText(r, Qt::AlignRight | Qt::AlignBottom, watermark);
+        p.restore();
+    }
+}
+
+/// Outline with a ragged right and bottom edge, like paper torn off.
+static QPainterPath tornPath(const QRectF &r) {
+    const double step = qBound(6.0, qMin(r.width(), r.height()) / 40, 18.0);
+    const auto depth = [step](int i) { return step * (0.25 + 0.75 * ((i * 7919) % 101) / 100.0); }; // same result every time
+    QPainterPath path(r.topLeft());
+    path.lineTo(r.topRight());
+    int i = 0;
+    for (double y = r.top() + step; y < r.bottom() - step; y += step) path.lineTo(r.right() - depth(++i), y);
+    for (double x = r.right() - step; x > r.left(); x -= step) path.lineTo(x, r.bottom() - depth(++i));
+    path.lineTo(r.left(), r.bottom() - depth(++i));
+    path.closeSubpath();
+    return path;
 }
 
 QImage Document::render() const {
     QImage out = base.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     {
         QPainter p(&out);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(out.rect(), Qt::transparent);
+        p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         paint(p);
     }
-    if (!frame) return out;
+    if (frame == Frame::None) return out;
 
-    const int margin = qBound(24, qMax(out.width(), out.height()) / 16, 120);
-    const double radius = qBound(6.0, margin / 5.0, 16.0);
+    const int longest = qMax(out.width(), out.height());
+    const int margin = frame == Frame::Border ? qBound(2, longest / 300, 8) : frame == Frame::Gradient ? qBound(24, longest / 16, 120) : qBound(14, longest / 40, 48);
     QImage big(out.size() + QSize(2 * margin, 2 * margin), QImage::Format_ARGB32_Premultiplied);
+    big.fill(frame == Frame::Border ? QColor("#5d6770") : QColor(Qt::transparent));
     QPainter p(&big);
     p.setRenderHint(QPainter::Antialiasing);
-    QLinearGradient g(0, 0, big.width(), big.height());
-    g.setColorAt(0, QColor("#0f766e"));
-    g.setColorAt(1, QColor("#1e3a5f"));
-    p.fillRect(big.rect(), g);
     const QRectF r(margin, margin, out.width(), out.height());
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0, 0, 0, 9));
-    for (int i = margin / 3; i > 0; --i)
-        p.drawRoundedRect(r.adjusted(-i, -i + margin / 10, i, i + margin / 10), radius + i, radius + i);
+    if (frame == Frame::Gradient) {
+        QLinearGradient g(0, 0, big.width(), big.height());
+        g.setColorAt(0, QColor("#0f766e"));
+        g.setColorAt(1, QColor("#1e3a5f"));
+        p.fillRect(big.rect(), g);
+    }
     QPainterPath clip;
-    clip.addRoundedRect(r, radius, radius);
+    const double radius = frame == Frame::Gradient ? qBound(6.0, margin / 5.0, 16.0) : frame == Frame::Shadow ? 6 : 0;
+    if (frame == Frame::Torn) clip = tornPath(r);
+    else clip.addRoundedRect(r, radius, radius);
+    if (frame != Frame::Border) {
+        const int soft = margin * 2 / 3;
+        p.setBrush(Qt::NoBrush);
+        for (int i = soft; i > 0; i -= 2) { // wide strokes around the outline add up to a soft shadow
+            p.setPen(QPen(QColor(0, 0, 0, 12), 2 * i, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawPath(clip.translated(0, margin / 10.0));
+        }
+    }
     QBrush tex(out);
     tex.setTransform(QTransform::fromTranslate(margin, margin));
+    if (frame != Frame::Border) { // no shadow shining through transparent parts
+        p.setCompositionMode(frame == Frame::Gradient ? QPainter::CompositionMode_SourceOver : QPainter::CompositionMode_Source);
+    }
     p.fillPath(clip, tex);
     p.end();
     return big;
+}
+
+void Document::transform(const QTransform &t) {
+    const QTransform real = QImage::trueMatrix(t, base.width(), base.height());
+    // trueMatrix works on pixel centres, annotations use continuous coordinates.
+    const QRectF area = t.mapRect(QRectF(base.rect()));
+    const QTransform map = t * QTransform::fromTranslate(-area.x(), -area.y());
+    base = base.transformed(real);
+    for (auto &i : items) i.transform(map);
 }
 
 void Document::crop(const QRect &rect) {
@@ -125,13 +193,13 @@ bool exportImage(const QImage &img, const QString &path, int quality) {
 bool Document::save(const QString &path, int quality) const {
     if (!exportImage(render(), path, quality)) return false;
     forget(path);
-    if (items.isEmpty() && !frame) return true;
+    if (items.isEmpty() && frame == Frame::None && watermark.isEmpty()) return true;
     QJsonArray arr;
     for (const auto &i : items) arr << i.toJson();
     const QString side = sideFile(path);
     QSaveFile f(side + ".json");
     if (base.save(side + ".png", "PNG") && f.open(QIODevice::WriteOnly)) {
-        f.write(QJsonDocument(QJsonObject{{"stamp", stamp(path)}, {"frame", frame}, {"items", arr}}).toJson());
+        f.write(QJsonDocument(QJsonObject{{"stamp", stamp(path)}, {"frame", int(frame)}, {"watermark", watermark}, {"items", arr}}).toJson());
         f.commit();
     }
     return true; // the picture is saved even if it cannot be re-edited
@@ -146,7 +214,8 @@ Document Document::open(const QString &path) {
         const QImage orig(side + ".png");
         if (!orig.isNull() && o["stamp"].toString() == stamp(path)) { // not changed by other programs
             d.base = orig;
-            d.frame = o["frame"].toBool();
+            d.frame = Frame(qBound(0, o["frame"].toInt(o["frame"].toBool()), int(Frame::Torn))); // 1.0 stored a bool
+            d.watermark = o["watermark"].toString();
             for (const auto &v : o["items"].toArray()) d.items << Annotation::fromJson(v.toObject());
         }
     }

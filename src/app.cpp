@@ -2,7 +2,9 @@
 #include "document.h"
 #include "editor.h"
 #include "portal.h"
+#include "share.h"
 #include "settingsdialog.h"
+#include "sway.h"
 #include "util.h"
 #include "workspace.h"
 #include "x11.h"
@@ -18,11 +20,13 @@
 #include <QUrl>
 
 QStringList App::commands() {
-    return {"region", "window", "full", "repeat", "scroll", "record", "color", "show", "settings", "edit", "quit"};
+    return {"region", "window", "full", "repeat", "scroll", "record", "ocr", "color", "clipboard", "pin", "show", "settings", "edit", "quit"};
 }
 
-App::App() : settings_(Settings::load()), workspace_(new Workspace(settings_.directory)) {
-    if (isWayland()) {
+App::App() : settings_(Settings::load()), workspace_(new Workspace(settings_)) {
+    if (Sway::running()) {
+        sway_ = new Sway(this);
+    } else if (isWayland()) {
         portal::registerApp();
         portalKeys_ = new PortalHotkeys(this);
         connect(portalKeys_, &PortalHotkeys::activated, this, [this](const QString &id) { command(id); });
@@ -36,7 +40,6 @@ App::App() : settings_(Settings::load()), workspace_(new Workspace(settings_.dir
     buildTray();
     bindHotkeys();
 
-    workspace_->setDelay(settings_.delay);
     connect(workspace_, &Workspace::command, this, [this](const QString &id) { command(id); });
     connect(workspace_, &Workspace::openRequested, this, &App::openFile);
     connect(workspace_, &Workspace::ocrRequested, this, &App::recognise);
@@ -85,8 +88,12 @@ void App::buildTray() {
     add("scroll", L("Scrollenden Bereich aufnehmen", "Capture scrolling area"), "scroll")->setVisible(x11_);
     recordAction_ = add("record", L("Video aufnehmen", "Record video"), "record");
     add("picker", L("Farbe bestimmen", "Pick colour"), "color");
+    add("ocr", L("Text vom Bildschirm kopieren", "Copy text from the screen"), "ocr");
     menu_->addSeparator();
-    add("window", L("Übersicht", "Workspace"), "show");
+    add("clipboard", L("Zwischenablage bearbeiten", "Edit clipboard image"), "clipboard");
+    add("pin", L("Zwischenablage anheften", "Pin clipboard image"), "pin");
+    menu_->addSeparator();
+    add("image", L("Übersicht", "Workspace"), "show");
     add("settings", L("Optionen", "Settings"), "settings");
     menu_->addAction(L("Beenden", "Quit"), this, [this] { command("quit"); });
     tray_.setIcon(appIcon());
@@ -100,13 +107,17 @@ void App::buildTray() {
     tray_.show();
 }
 
+QStringList App::setHotkeys(const QMap<QString, QKeySequence> &keys) {
+    return x11_ ? x11_->setHotkeys(keys) : sway_ ? sway_->setHotkeys(keys) : QStringList();
+}
+
 void App::bindHotkeys() {
-    if (portalKeys_) portalKeys_->bind(settings_.hotkeys);
-    if (!x11_) return;
+    if (portalKeys_) portalKeys_->bind(settings_.globalHotkeys());
+    if (!x11_ && !sway_) return;
     QStringList labels;
-    const QStringList failed = x11_->setHotkeys(settings_.hotkeys);
+    const QStringList failed = setHotkeys(settings_.globalHotkeys());
     for (const auto &h : Settings::hotkeyInfo())
-        if (failed.contains(h.id)) labels << QString("%1 (%2)").arg(h.label, settings_.hotkeys[h.id].toString(QKeySequence::NativeText));
+        if (failed.contains(h.id)) labels << QString("%1 (%2)").arg(h.label, keyText(settings_.hotkeys[h.id]));
     if (!labels.isEmpty())
         notify(L("Diese Tastenkürzel sind schon belegt: ", "These hotkeys are already taken: ") + labels.join(", "), true);
 }
@@ -145,18 +156,39 @@ void App::command(const QString &id, const QString &argument) {
         if (!dialog_) {
             dialog_ = new SettingsDialog(settings_);
             connect(dialog_, &SettingsDialog::applied, this, [this](const Settings &s) {
-                const bool keys = s.hotkeys != settings_.hotkeys, dir = s.directory != settings_.directory;
+                const bool keys = s.globalHotkeys() != settings_.globalHotkeys(), look = s.theme != settings_.theme;
                 const int delay = settings_.delay; // may have changed in the workspace meanwhile
                 settings_ = s;
                 settings_.delay = delay;
                 settings_.save();
                 if (keys) bindHotkeys();
-                if (dir) workspace_->setDirectory(s.directory);
+                if (look) applyTheme(settings_.theme);
+                workspace_->setSettings(settings_);
+                for (auto *w : QApplication::topLevelWidgets())
+                    if (auto *e = qobject_cast<Editor *>(w)) e->setSettings(settings_);
             });
+            if (x11_ || sway_) { // otherwise the old action would fire while its key is being changed
+                connect(dialog_->shortcuts(), &ShortcutPage::recording, this, [this](bool on) {
+                    if (on) setHotkeys({});
+                    else setHotkeys(settings_.globalHotkeys());
+                });
+                dialog_->shortcuts()->available = [this](const QKeySequence &key) {
+                    const bool ok = setHotkeys({{"probe", key}}).isEmpty();
+                    setHotkeys(settings_.globalHotkeys());
+                    return ok;
+                };
+            }
         }
         dialog_->show();
         dialog_->raise();
         dialog_->activateWindow();
+    } else if (id == "clipboard" || id == "pin") {
+        const QImage img = clipboardImage();
+        if (img.isNull()) return notify(L("In der Zwischenablage ist kein Bild.", "There is no image in the clipboard."));
+        if (id == "pin") return pinImage(img);
+        const QString path = settings_.newFilePath(settings_.format);
+        if (!exportImage(img, path, settings_.quality)) return fail(L("Speichern fehlgeschlagen: ", "Saving failed: ") + path);
+        openFile(path);
     } else if (id == "record" && recorder_.active()) recorder_.stop();
     else if (stitcher_) finishScroll(); // any capture key ends a running scroll capture
     else if (!busy_ && commands().contains(id)) capture(id);
@@ -178,7 +210,7 @@ void App::capture(const QString &id) {
     countdown_->setAttribute(Qt::WA_ShowWithoutActivating);
     countdown_->setAlignment(Qt::AlignCenter);
     countdown_->setFixedSize(110, 110);
-    countdown_->setStyleSheet("background:#0f766e;color:white;font-size:56px;font-weight:600;");
+    countdown_->setStyleSheet(QString("background:%1;color:white;font-size:56px;font-weight:600;").arg(theme().accent.name()));
     countdown_->move(QGuiApplication::primaryScreen()->geometry().center() - QPoint(55, 55));
     countdown_->show();
     auto *t = new QTimer(countdown_);
@@ -192,7 +224,7 @@ void App::capture(const QString &id) {
 }
 
 void App::pick(const Shot &shot, PickMode mode, std::function<void(const Selection &)> fn) {
-    auto *p = new Picker(shot, x11_ ? x11_->windows() : QList<QRect>(), mode, this);
+    auto *p = new Picker(shot, x11_ ? x11_->windows() : sway_ ? Sway::windows() : QList<QRect>(), mode, this);
     connect(p, &Picker::cancelled, this, &App::done);
     connect(p, &Picker::picked, this, fn);
     if (p->overlays().isEmpty()) {
@@ -202,8 +234,11 @@ void App::pick(const Shot &shot, PickMode mode, std::function<void(const Selecti
 }
 
 void App::grab(const QString &id) {
-    if (id == "record" && isWayland()) return recorder_.startWayland(settings_);
-    const bool interactive = id == "window" && isWayland(); // only the desktop knows the windows there
+    const bool wlroots = sway_ && hasProgram("wf-recorder");
+    if (id == "record" && sway_ && !wlroots && !hasProgram("gst-launch-1.0"))
+        return fail(L("Für Videos unter Sway bitte das Paket wf-recorder installieren.", "Recording on Sway needs the package wf-recorder."));
+    if (id == "record" && isWayland() && !wlroots) return recorder_.startWayland(settings_);
+    const bool interactive = id == "window" && isWayland() && !sway_; // only the desktop knows the windows there
     grabDesktop(this, interactive, [this, id, interactive](const Shot &shot, const QString &error) {
         if (!error.isEmpty()) return fail(error);
         if (shot.full.isNull()) return done();
@@ -222,7 +257,14 @@ void App::grab(const QString &id) {
                 return done();
             }
             if (id == "record") // wait until the overlay is gone
-                return QTimer::singleShot(200, this, [this, r = s.native()] { recorder_.startX11(r, settings_); });
+                return QTimer::singleShot(200, this, [this, x11 = !isWayland(), r = isWayland() ? s.logical() : s.native()] {
+                    if (x11) recorder_.startX11(r, settings_);
+                    else recorder_.startWlroots(r, settings_);
+                });
+            if (id == "ocr") {
+                done();
+                return recognise(s.image);
+            }
             if (id == "scroll") return startScroll(s.native(), s.screen);
             lastScreen_ = s.screen ? s.screen->name() : QString();
             lastRegion_ = s.pixels;

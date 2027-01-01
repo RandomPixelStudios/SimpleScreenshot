@@ -1,5 +1,6 @@
 #include "capture.h"
 #include "portal.h"
+#include "sway.h"
 #include "util.h"
 #include <QFile>
 #include <QGuiApplication>
@@ -60,6 +61,7 @@ void grabDesktop(QObject *owner, bool interactive, ShotCallback cb) {
         cb(s, s.full.isNull() ? L("Der Bildschirm konnte nicht aufgenommen werden.", "The screen could not be captured.") : QString());
         return;
     }
+    if (Sway::running() && !interactive && hasProgram("grim")) return grabGrim(owner, cb);
     portal::request(owner, "Screenshot", "Screenshot", {QString()}, {{"interactive", interactive}},
                     [owner, interactive, cb](uint code, const QVariantMap &res) {
         if (code == 1) return cb({}, {});
@@ -71,6 +73,8 @@ void grabDesktop(QObject *owner, bool interactive, ShotCallback cb) {
             return cb(interactive ? Shot{img, {}} : splitDesktop(img), {});
         }
         if (!interactive && hasProgram("grim")) return grabGrim(owner, cb);
+        if (Sway::running()) return cb({}, L("Unter Sway wird das Programm „grim“ gebraucht. Bitte das Paket grim installieren.",
+                                             "Sway needs the program “grim”. Please install the package grim."));
         cb({}, L("Das Desktop-Portal hat kein Bildschirmfoto geliefert. Bitte das zum Desktop passende Paket "
                  "installieren: xdg-desktop-portal-gnome, -kde, -hyprland oder -wlr.",
                  "The desktop portal did not deliver a screenshot. Please install the package for your desktop: "

@@ -65,13 +65,23 @@ void Recorder::startX11(const QRect &native, const Settings &s) {
     run("ffmpeg", x11Arguments(native, s, output_));
 }
 
+void Recorder::startWlroots(const QRect &r, const Settings &s) {
+    if (active() || r.width() < 2 || r.height() < 2) return;
+    state_ = State::Starting;
+    output_ = s.newFilePath("mp4");
+    QStringList a{"-y", "-D", "-r", QString::number(s.fps), "-g", QString("%1,%2 %3x%4").arg(r.x()).arg(r.y()).arg(r.width() & ~1).arg(r.height() & ~1),
+                  "-c", "libx264", "-x", "yuv420p", "-p", "preset=veryfast", "-p", "crf=21", "-f", output_};
+    if (s.audio != Audio::None) a << (s.audio == Audio::System ? "--audio=@DEFAULT_MONITOR@" : "--audio=@DEFAULT_SOURCE@");
+    run("wf-recorder", a);
+}
+
 void Recorder::startWayland(const Settings &s) {
     if (active()) return;
     state_ = State::Starting;
     const auto failed = [this](uint code) {
         if (!code) return false;
-        end({}, code == 1 ? QString() : L("Das Desktop-Portal unterstützt hier keine Bildschirmaufnahme.",
-                                          "The desktop portal does not support screen recording here."));
+        end({}, code == 1 ? QString() : L("Das Desktop-Portal unterstützt hier keine Bildschirmaufnahme. Unter Sway hilft das Paket wf-recorder.",
+                                          "The desktop portal does not support screen recording here. On Sway install the package wf-recorder."));
         return true;
     };
     portal::request(this, "ScreenCast", "CreateSession", {}, {{"session_handle_token", portal::newToken()}},
